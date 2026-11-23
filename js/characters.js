@@ -89,7 +89,9 @@ export const CHARACTERS = {
       const trailBase = 6 + game.gameTime * 0.55;
       for (const e of game.enemies) {
         if (e.isDead) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) < 42) {
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 42 * 42) {
           game.damageEnemy(e, Math.round(trailBase * p.damageMultiplier), 0, p.x, p.y, 'molotov');
           e.applyBurn?.(trailBase * 0.6, 2.5, 'molotov');
         }
@@ -143,7 +145,9 @@ export const CHARACTERS = {
       const shockDmg = Math.round(18 + p.maxHp * 0.15);
       for (const e of game.enemies) {
         if (e.isDead) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) < 240) {
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 240 * 240) {
           game.damageEnemy(e, shockDmg, 26, p.x, p.y, 'guardian');
         }
       }
@@ -402,7 +406,10 @@ export const CHARACTERS = {
       game.particles.createShockwave(p.x, p.y, 200, '#ff6b5e');
       const dmg = Math.round(40 + p.maxHp * 0.2);
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) < 200) game.damageEnemy(e, dmg, 12, p.x, p.y, 'kunai');
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 200 * 200) game.damageEnemy(e, dmg, 12, p.x, p.y, 'kunai');
       }
     },
   },
@@ -583,7 +590,10 @@ export const CHARACTERS = {
       game.camera.shake = 12;
       const dmg = Math.round(25 + p.maxHp * 0.2);
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) < 250) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 250 * 250) {
           game.damageEnemy(e, dmg, 30, p.x, p.y, 'guardian');
         }
       }
@@ -623,7 +633,10 @@ export const CHARACTERS = {
       game.camera.shake = Math.max(game.camera.shake, 10);
       const dmg = Math.round(45 + p.maxHp * 0.25);
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) < 320) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 320 * 320) {
           game.damageEnemy(e, dmg, 24, p.x, p.y, 'chainsword');
         }
       }
@@ -722,7 +735,10 @@ export const CHARACTERS = {
       if (!(enemy.poisonStacks > 0 || enemy.poisonTimer > 0 || enemy._poisoned)) return;
       game.particles.createShockwave(enemy.x, enemy.y, 90, '#52b788');
       for (const e of game.enemies) {
-        if (!e.isDead && e !== enemy && Math.hypot(e.x - enemy.x, e.y - enemy.y) < 110) {
+        if (e.isDead || e === enemy) continue;
+        const dx = e.x - enemy.x;
+        const dy = e.y - enemy.y;
+        if (dx * dx + dy * dy < 110 * 110) {
           e.applyPoison(5, 'molotov');
           e.poisonMul = 1.6;
         }
@@ -758,7 +774,10 @@ export const CHARACTERS = {
         if (p.horseStompTimer >= 0.4) {
           p.horseStompTimer = 0;
           for (const e of game.enemies) {
-            if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) < 56) {
+            if (e.isDead) continue;
+            const dx = e.x - p.x;
+            const dy = e.y - p.y;
+            if (dx * dx + dy * dy < 56 * 56) {
               game.damageEnemy(e, 24, 15, p.x, p.y, 'orbit_saw');
             }
           }
@@ -799,6 +818,7 @@ export const CHARACTERS = {
       const p = game.player;
       if (Math.random() < 0.30) {
         p.shield = Math.max(p.shield || 0, Math.round(p.maxHp * 0.15));
+        p.maxShield = Math.max(p.maxShield || 0, p.shield);
         p.invulnerableTimer = Math.max(p.invulnerableTimer, 1.5);
         game.particles.createShockwave(p.x, p.y, 120, '#b8c0ff');
       }
@@ -833,13 +853,13 @@ export const CHARACTERS = {
       if (p.monkeyGoldTimer > 0) {
         p.monkeyGoldTimer -= dt;
         p.invulnerableTimer = Math.max(p.invulnerableTimer, 0.1);
-        p.critChance = 1.0;
         if (p.monkeyGoldTimer <= 0) {
-          p.critChance = 0;
+          p.critChance = p._monkeyBaseCrit ?? 0;
         }
       } else if (!p.monkeyGoldUsed && p.hp < p.maxHp * 0.3) {
         p.monkeyGoldUsed = true;
         p.monkeyGoldTimer = 5.0;
+        p._monkeyBaseCrit = p.critChance || 0;
         p.invulnerableTimer = Math.max(p.invulnerableTimer, 5.0);
         p.critChance = 1.0;
         game.particles.createShockwave(p.x, p.y, 200, '#ff9e00');
@@ -878,7 +898,10 @@ export const CHARACTERS = {
       game.particles.createShockwave(p.x, p.y, 340, '#e63946');
       const dmg = Math.round(70 + p.maxHp * 0.35);
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) < 380) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy < 380 * 380) {
           game.damageEnemy(e, dmg, 16, p.x, p.y, 'annihilation_beam', 'fire');
           e.applyBurn?.(18, 3, 'annihilation_beam');
         }
@@ -989,7 +1012,9 @@ export const CHARACTERS = {
         game.ui?.say?.('💥 鎧甲爆裂！草莓四角褲出擊！（2.5 秒無敵＋疾走）', '#ffd166', 2.8);
         for (const e of game.enemies || []) {
           if (e.isDead) continue;
-          if (Math.hypot(e.x - p.x, e.y - p.y) < 350) {
+          const dx = e.x - p.x;
+          const dy = e.y - p.y;
+          if (dx * dx + dy * dy < 350 * 350) {
             game.damageEnemy(e, Math.round(180 * (p.damageMultiplier || 1)), 18, p.x, p.y, 'lance');
           }
         }

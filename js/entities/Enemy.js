@@ -208,6 +208,9 @@ export class Enemy {
     this.stunTimer = 0;     // 眩暈剩餘秒數 (與冰凍分開，才畫得出不同的視覺)
     this.markTimer = 0;     // 基隆型態的追蹤印記剩餘秒數 (受傷加成)
     this.poisonTimer = 0;   // 中毒剩餘秒數
+    this.elementAura = null;      // 附著中的前置元素（供元素反應連鎖消費）
+    this.elementAuraTimer = 0;
+    this._reactionCd = 0;         // 同目標反應冷卻，防止連發洗屏
     this.poisonStacks = 0;  // 中毒層數 (可疊，最多 CHARGE.poison.maxStacks)
     this.poisonSource = null;
     this.bleedTimer = 0;    // 鏈鋸劍流血剩餘秒數
@@ -310,6 +313,14 @@ export class Enemy {
 
     if (this.markTimer > 0) this.markTimer -= dt;
     if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
+    if (this.elementAuraTimer > 0) {
+      this.elementAuraTimer -= dt;
+      if (this.elementAuraTimer <= 0) {
+        this.elementAuraTimer = 0;
+        this.elementAura = null;
+      }
+    }
+    if (this._reactionCd > 0) this._reactionCd = Math.max(0, this._reactionCd - dt);
 
     this.animTimer += dt * this.animSpeed;   // 走動畫節奏逐種不同，不再全體同步
     if (this.flashTimer > 0) this.flashTimer -= dt;

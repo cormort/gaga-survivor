@@ -17,6 +17,7 @@ import {
   TD_CHAR_SCALE,
   PASSIVES,
   PIERCE_ALL,
+  getElementReaction,
 } from './config.js';
 import { Player, MP_PER_KILL, POCKET_STACK } from './entities/Player.js';
 import { updateSkills } from './systems/Skills.js';
@@ -81,6 +82,7 @@ import { drawDecor } from './systems/Decor.js';
 import { GroundRenderer } from './systems/Ground.js';
 import { initTwist, updateTwist, drawTwist } from './systems/Twists.js';
 import { initAltar, updateAltar, drawAltar } from './systems/Altar.js';
+import { initBounty, updateBounty, drawBounty } from './systems/Bounty.js';
 import { showHint } from './systems/Hints.js';
 import { ZODIAC_ACTS, ZODIAC_ACT_NAMES } from './systems/ZodiacSkills.js';
 import {
@@ -255,6 +257,9 @@ class Game {
     this._elementCounterHits = 0;
     this._elementKills = { fire: 0, frost: 0, shock: 0, toxic: 0, physical: 0 };
     this._elementFoeKills = { fire: 0, frost: 0, shock: 0, toxic: 0, physical: 0 };
+    this._totalReactions = 0;
+    this._reactionCounts = {};
+    this._reactionHintShown = false;
     this.selectedFacility = 'turret';
     this.mercenaries = [];
     this.alliedUnits = [];
@@ -1190,6 +1195,7 @@ class Game {
     this.td = this.level.td && this.core ? new TowerDefense(this) : null;   // 守塔：路線＋分波
     initTwist(this);   // 關卡玩法規則（隧道／濃霧／沙暴），要在 td 決定之後
     initAltar(this);   // 挑戰祭壇（生存者模式）
+    initBounty(this);  // 動態戰術懸賞（生存者模式）
     if (this.td) {
       setWorldBounded(!!this.mode.boundedMap, this.level.bounds);   // 配合橫屏/竪屏動態 bounds 重新綁定世界邊界
       this.core.isLives = true;   // HUD 改顯示成命數膠囊（UI.updateCoreHUD）
@@ -1376,6 +1382,9 @@ class Game {
     this._elementCounterHits = 0;
     this._elementKills = { fire: 0, frost: 0, shock: 0, toxic: 0, physical: 0 };
     this._elementFoeKills = { fire: 0, frost: 0, shock: 0, toxic: 0, physical: 0 };
+    this._totalReactions = 0;
+    this._reactionCounts = {};
+    this._reactionHintShown = false;
 
     // 戰術口袋與武器型態重設
     this.player.pockets = [null, null, null, null];
@@ -1483,6 +1492,136 @@ class Game {
       this._elementCounterHits = (this._elementCounterHits || 0) + 1;
     }
     this.particles.createEnemyDamageText(enemy, applied, false, false, enemy.lastElementRelation);
+    this.triggerElementReaction(enemy, atkElem, applied, weaponId);
+  }
+
+  // 元素反應連鎖：雙元素先後命中同一敵人時消費前置附著並引爆額外效果
+  // （一律直接呼叫 target.takeDamage 而非 damageEnemy，防止反應之間遞迴觸發）
+  triggerElementReaction(enemy, incomingElem, baseDmg, weaponId = null, grid = null) {
+    if (!enemy || enemy.isDead || !incomingElem || incomingElem === 'physical') return null;
+
+    let aura = enemy.elementAura;
+    if (!aura) {
+      if (enemy.burnTimer > 0) aura = 'fire';
+      else if (enemy.freezeTimer > 0) aura = 'frost';
+      else if (enemy.poisonTimer > 0) aura = 'toxic';
+    }
+
+    if (!aura || aura === incomingElem || enemy._reactionCd > 0) {
+      enemy.elementAura = incomingElem;
+      enemy.elementAuraTimer = 3.5;
+      return null;
+    }
+
+    const rx = getElementReaction(aura, incomingElem);
+    if (!rx) return null;
+
+    enemy.elementAura = null;
+    enemy.elementAuraTimer = 0;
+    enemy._reactionCd = rx.cooldown || 0.9;
+
+    this._totalReactions = (this._totalReactions || 0) + 1;
+    if (this._reactionCounts) {
+      this._reactionCounts[rx.id] = (this._reactionCounts[rx.id] || 0) + 1;
+    }
+    if (!this._reactionHintShown) {
+      this._reactionHintShown = true;
+      this.ui?.say?.(`${rx.icon} 元素反應【${rx.name}】觸發！雙屬性配裝可連續引爆連鎖效應`, rx.color, 3.6);
+    }
+
+    const dmgBase = Math.max(12, baseDmg || 20);
+    const applyRxDmg = (target, rawDmg, kb, sx, sy, elem) => {
+      if (!target || target.isDead) return;
+      target.takeDamage(rawDmg, kb, sx, sy, elem);
+      const dealt = target.lastDamageTaken || rawDmg;
+      if (weaponId) this.weaponManager.recordDamage(weaponId, dealt);
+      this.particles.createEnemyDamageText(target, dealt, true, false, target.lastElementRelation);
+    };
+    const forNearby = (cx, cy, radius, fn) => {
+      const r2 = radius * radius;
+      if (grid) {
+        this._forEachNearbyEnemy(grid, cx, cy, radius + grid.maxR, (e) => {
+          if (e.isDead) return;
+          const dx = e.x - cx;
+          const dy = e.y - cy;
+          if (dx * dx + dy * dy <= r2) fn(e);
+        });
+      } else {
+        for (const e of this.enemies) {
+          if (e.isDead) continue;
+          const dx = e.x - cx;
+          const dy = e.y - cy;
+          if (dx * dx + dy * dy <= r2) fn(e);
+        }
+      }
+    };
+
+    if (rx.id === 'melt') {
+      const bonus = Math.max(15, Math.round(dmgBase * 0.85));
+      applyRxDmg(enemy, bonus, 4, this.player.x, this.player.y, 'fire');
+      const splash = Math.max(8, Math.round(dmgBase * 0.4));
+      forNearby(enemy.x, enemy.y, 85, (e) => {
+        if (e !== enemy) applyRxDmg(e, splash, 3, enemy.x, enemy.y, 'fire');
+      });
+      this.particles.createShockwave(enemy.x, enemy.y, 90, rx.color);
+    } else if (rx.id === 'detonate') {
+      const aoeDmg = Math.max(14, Math.round(dmgBase * 0.65));
+      forNearby(enemy.x, enemy.y, 135, (e) => {
+        applyRxDmg(e, aoeDmg, 10, enemy.x, enemy.y, 'fire');
+        e.applyBurn?.(Math.max(10, Math.round(aoeDmg * 0.35)), 2.5, weaponId || 'molotov');
+        e.applyPoison?.(4, weaponId || 'rocket');
+      });
+      this.particles.createExplosion(enemy.x, enemy.y, 110, false);
+      this.particles.createShockwave(enemy.x, enemy.y, 135, rx.color);
+      sound.playExplosion(enemy.x);
+    } else if (rx.id === 'superconduct') {
+      const aoeDmg = Math.max(12, Math.round(dmgBase * 0.45));
+      forNearby(enemy.x, enemy.y, 140, (e) => {
+        applyRxDmg(e, aoeDmg, 4, enemy.x, enemy.y, 'shock');
+        e.applyMark?.(4.5, 0.30);
+        e.applyStun?.(0.45);
+      });
+      this.particles.createShockwave(enemy.x, enemy.y, 140, rx.color);
+    } else if (rx.id === 'overload') {
+      const aoeDmg = Math.max(14, Math.round(dmgBase * 0.55));
+      forNearby(enemy.x, enemy.y, 120, (e) => {
+        applyRxDmg(e, aoeDmg, 16, enemy.x, enemy.y, 'fire');
+      });
+      this.particles.createShockwave(enemy.x, enemy.y, 120, rx.color);
+      this.camera.shake = Math.max(this.camera.shake, 5);
+    } else if (rx.id === 'blight') {
+      const bonus = Math.max(12, Math.round(dmgBase * 0.45));
+      enemy.applyFreeze?.(1.2);
+      enemy.applyMark?.(4.0, 0.25);
+      applyRxDmg(enemy, bonus, 2, this.player.x, this.player.y, 'toxic');
+      this.particles.createShockwave(enemy.x, enemy.y, 75, rx.color);
+    } else if (rx.id === 'catalyze') {
+      const arcDmg = Math.max(12, Math.round(dmgBase * 0.5));
+      const r2 = 180 * 180;
+      let chained = 0;
+      const pushChain = (e) => {
+        if (chained >= 2 || e === enemy || e.isDead) return;
+        chained++;
+        this.particles.createArc(enemy.x, enemy.y, e.x, e.y, rx.color);
+        applyRxDmg(e, arcDmg, 2, enemy.x, enemy.y, 'shock');
+        e.applyPoison?.(4, weaponId || 'lightning');
+      };
+      if (grid) {
+        this._forEachNearbyEnemy(grid, enemy.x, enemy.y, 180 + grid.maxR, (e) => {
+          if (chained >= 2) return true;
+          if (!e.isDead && e !== enemy && (e.x - enemy.x) ** 2 + (e.y - enemy.y) ** 2 <= r2) pushChain(e);
+        });
+      } else {
+        for (const e of this.enemies) {
+          if (chained >= 2) break;
+          if (!e.isDead && e !== enemy && (e.x - enemy.x) ** 2 + (e.y - enemy.y) ** 2 <= r2) pushChain(e);
+        }
+      }
+      this.particles.createShockwave(enemy.x, enemy.y, 75, rx.color);
+    }
+
+    this.particles.createDamageText(enemy.x, enemy.y - 18, `${rx.icon} ${rx.name}`, true, false);
+    return rx;
   }
 
   onBossSpawned(boss) {
@@ -2100,7 +2239,8 @@ class Game {
         this.camera.shake = Math.max(this.camera.shake, 10);
         const sdx = this.player.x - e.x;
         const sdy = this.player.y - e.y;
-        if (Math.sqrt(sdx * sdx + sdy * sdy) <= slam.radius + this.player.radius) {
+        const slamR = slam.radius + this.player.radius;
+        if (sdx * sdx + sdy * sdy <= slamR * slamR) {
           if (this.player.takeDamage(slam.dmg, `${e.name}・重擊`, e.element, e.elementPotency)) {
             this.particles.createHurtText(this.player.x, this.player.y, slam.dmg);
           }
@@ -2281,12 +2421,20 @@ class Game {
     }
 
     // 檢測是否在標準砲塔附近 (顯示進化按鈕；需同時確認 facilityType === 'turret')
-    const nearStandardTurret = !this.td && this.turrets.find(   // 守塔關改點擊塔來升級
-      (t) => t.facilityType === 'turret' && t.variant === 'standard' && Math.hypot(t.x - this.player.x, t.y - this.player.y) <= 125
-    );
-    if (nearStandardTurret && this.gold >= 50) {
+    let nearStandardTurret = false;
+    if (!this.td && this.gold >= 50 && this.turrets.length > 0) {   // 守塔關改點擊塔來升級
+      const r2 = 125 * 125;
+      for (const t of this.turrets) {
+        if (t.facilityType === 'turret' && t.variant === 'standard') {
+          const dx = t.x - this.player.x;
+          const dy = t.y - this.player.y;
+          if (dx * dx + dy * dy <= r2) { nearStandardTurret = true; break; }
+        }
+      }
+    }
+    if (nearStandardTurret) {
       // 第二參數才是點擊回呼 (UI 簽名 showTurretUpgrade(show, onUpgrade)) — 別把砲塔物件當回呼傳
-      this.ui.showTurretUpgrade(true, () => tryUpgradeNearestTurret(this));
+      this.ui.showTurretUpgrade(true, this._turretUpgradeCb || (this._turretUpgradeCb = () => tryUpgradeNearestTurret(this)));
     } else {
       this.ui.showTurretUpgrade(false);
     }
@@ -2295,6 +2443,7 @@ class Game {
     updateHazards(this, dt);
     updateTwist(this, dt);
     updateAltar(this, dt);
+    updateBounty(this, dt);
     this.updateAutoPocket(dt);
 
     // 4.7 可引爆物件受傷閃白更新
@@ -2790,6 +2939,7 @@ class Game {
         if (enemy.lastElementRelation === 'effective') {
           this._elementCounterHits = (this._elementCounterHits || 0) + 1;
         }
+        this.triggerElementReaction(enemy, atkElem, appliedDmg, p.weaponId, grid);
         if (!poolTick) {
           this.particles.createEnemyDamageText(enemy, appliedDmg, p.isCrit || p.isEvo, p.isCrit, enemy.lastElementRelation);
         } else {
@@ -4133,6 +4283,7 @@ class Game {
     this.drawDefenseIndicators(renderCam);
     // 生存者模式的畫面外戰術事件導引浮標 (祭壇／商人／撤離井／首領寶箱)
     if (!this.td) this.drawTacticalWaypoints(renderCam);
+    if (!this.td) drawBounty(this, this.ctx);
 
     // 繪製滑鼠/觸控建造預覽幽靈與射程範圍 (Placement Ghost)
     if (this.placement) {
@@ -4193,8 +4344,10 @@ class Game {
         brokenCount++;
         continue;
       }
-      const d = Math.hypot(p.x - py.x, p.y - py.y);
-      if (d <= py.radius + p.radius) {
+      const dx = p.x - py.x;
+      const dy = p.y - py.y;
+      const touchR = py.radius + p.radius;
+      if (dx * dx + dy * dy <= touchR * touchR) {
         // 翻滾衝刺經過陣眼直接瞬間踩破；一般走入約 0.55 秒踩破
         py.charge = p.isDashing ? py.maxCharge : py.charge + dt;
         if (py.charge >= py.maxCharge) {
@@ -4278,7 +4431,8 @@ class Game {
   // 生存者模式：當挑戰祭壇、流浪商人、戰術撤離井、首領破盾陣眼或首領王冠寶箱位於畫面外時，
   // 在螢幕邊緣繪製帶距離與倒數的脈動戰術浮標，不必低頭在 96px 小地圖上找方向。
   drawTacticalWaypoints(camera) {
-    const targets = [];
+    const targets = this._waypointTargets || (this._waypointTargets = []);
+    targets.length = 0;
     if (this.altar) {
       const limit = this.altar.timeLimit || 25;
       const rem = this.altar.state === 'idle' ? Math.ceil(30 - this.altar.t) : Math.ceil(limit - this.altar.t);

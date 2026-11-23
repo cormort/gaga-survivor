@@ -928,6 +928,26 @@ export function getElementMultiplier(attackElement, targetElement) {
   return { mul: 1.0, relation: 'neutral' };
 }
 
+// ── 元素反應連鎖 (雙元素交疊觸發) ────────────────────────────────────────
+// 同一敵人在 3.5 秒內先後受到兩種不同元素攻擊時觸發連鎖反應（物理不觸發），
+// 同目標設 0.9 秒反應冷卻，避免單幀多發彈幕洗畫面。
+export const ELEMENT_REACTIONS = {
+  'fire+frost': { id: 'melt',         name: '融化', icon: '🔥❄️', color: '#ff9e00', cooldown: 0.9 },
+  'fire+toxic': { id: 'detonate',     name: '爆燃', icon: '🔥☠️', color: '#ff5400', cooldown: 0.9 },
+  'frost+shock':{ id: 'superconduct', name: '超導', icon: '❄️⚡', color: '#00f5d4', cooldown: 0.9 },
+  'fire+shock': { id: 'overload',     name: '超載', icon: '🔥⚡', color: '#ffbe0b', cooldown: 0.9 },
+  'frost+toxic':{ id: 'blight',       name: '凍蝕', icon: '❄️☠️', color: '#48cae4', cooldown: 0.9 },
+  'shock+toxic':{ id: 'catalyze',     name: '感電', icon: '⚡☠️', color: '#b5179e', cooldown: 0.9 },
+};
+
+export function getElementReaction(elemA, elemB) {
+  const a = (elemA && elemA.id) || elemA || 'physical';
+  const b = (elemB && elemB.id) || elemB || 'physical';
+  if (a === 'physical' || b === 'physical' || a === b) return null;
+  const key = a < b ? `${a}+${b}` : `${b}+${a}`;
+  return ELEMENT_REACTIONS[key] || null;
+}
+
 // 哪一種敵人的攻擊與身軀帶哪一種屬性。沒有列到的就是純物理 —— 名單刻意覆蓋
 // （酸液、火焰、電擊、冰霜），各屬性皆有普通怪、精英與首領。
 export const ENEMY_ELEMENTS = {

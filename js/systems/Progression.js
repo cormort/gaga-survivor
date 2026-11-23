@@ -210,6 +210,32 @@ export function tickBlessingEffects(game, dt) {
   tickSynergyPulses(game, dt);
 }
 
+// 單次掃描挑選範圍內前 k 名目標（避免 filter/sort/slice 暫存陣列與重複 sqrt）
+function pickTopInRange(enemies, px, py, range, k, scoreFn) {
+  const r2 = range * range;
+  const best = [];
+  const scores = [];
+  for (const e of enemies) {
+    if (e.isDead) continue;
+    const dx = e.x - px;
+    const dy = e.y - py;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > r2) continue;
+    const sc = scoreFn(e, d2);
+    let pos = best.length;
+    while (pos > 0 && sc > scores[pos - 1]) pos--;
+    if (pos < k) {
+      best.splice(pos, 0, e);
+      scores.splice(pos, 0, sc);
+      if (best.length > k) {
+        best.length = k;
+        scores.length = k;
+      }
+    }
+  }
+  return best;
+}
+
 function tickSynergyPulses(game, dt) {
   const p = game.player;
   const syn = p && p.synergies;
@@ -222,10 +248,14 @@ function tickSynergyPulses(game, dt) {
     if (timers.thermal >= 4.0) {
       timers.thermal = 0;
       const r = 240 * (p.rangeMultiplier || 1);
+      const r2 = r * r;
       game.particles.createShockwave(p.x, p.y, r, '#ff6b6b');
       const dmg = Math.round((45 + (p.level || 1) * 8) * (p.damageMultiplier || 1));
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= r) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy <= r2) {
           e.applyMark?.(4.0, 0.25);
           e.applySlow?.(2.5);
           game.damageEnemy(e, dmg, 14, p.x, p.y, 'napalm_sea', 'fire');
@@ -239,10 +269,7 @@ function tickSynergyPulses(game, dt) {
     timers.superconduct = (timers.superconduct || 0) + dt;
     if (timers.superconduct >= 3.5) {
       timers.superconduct = 0;
-      const targets = game.enemies
-        .filter((e) => !e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= 520)
-        .sort((a, b) => b.hp - a.hp)
-        .slice(0, 3);
+      const targets = pickTopInRange(game.enemies, p.x, p.y, 520, 3, (e) => e.hp);
       const dmg = Math.round((70 + (p.level || 1) * 12) * (p.damageMultiplier || 1));
       for (const t of targets) {
         game.particles.createArc(p.x, p.y, t.x, t.y, '#00f5d4');
@@ -258,10 +285,14 @@ function tickSynergyPulses(game, dt) {
     if (timers.horizon >= 3.0) {
       timers.horizon = 0;
       const r = 220 * (p.rangeMultiplier || 1);
+      const r2 = r * r;
       game.particles.createShockwave(p.x, p.y, r, '#c77dff');
       const dmg = Math.round((38 + (p.level || 1) * 6) * (p.damageMultiplier || 1));
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= r) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy <= r2) {
           e.applyStun?.(0.75);
           game.damageEnemy(e, dmg, 18, p.x, p.y, 'singularity_ring', 'physical');
         }
@@ -274,10 +305,7 @@ function tickSynergyPulses(game, dt) {
     timers.blade = (timers.blade || 0) + dt;
     if (timers.blade >= 3.0) {
       timers.blade = 0;
-      const targets = game.enemies
-        .filter((e) => !e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= 420)
-        .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))
-        .slice(0, 4);
+      const targets = pickTopInRange(game.enemies, p.x, p.y, 420, 4, (_e, d2) => -d2);
       const dmg = Math.round((55 + (p.level || 1) * 10) * (p.damageMultiplier || 1));
       for (const t of targets) {
         game.particles.createArc(p.x, p.y, t.x, t.y, '#7df8ff');
@@ -291,13 +319,24 @@ function tickSynergyPulses(game, dt) {
     timers.abyss = (timers.abyss || 0) + dt;
     if (timers.abyss >= 4.5) {
       timers.abyss = 0;
-      const target = game.enemies.find((e) => !e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= 480);
+      const r480 = 480 * 480;
+      let target = null;
+      for (const e of game.enemies) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy <= r480) { target = e; break; }
+      }
       if (target) {
         const r = 210 * (p.rangeMultiplier || 1);
+        const r2 = r * r;
         game.particles.createShockwave(target.x, target.y, r, '#00e5ff');
         const dmg = Math.round((65 + (p.level || 1) * 11) * (p.damageMultiplier || 1));
         for (const e of game.enemies) {
-          if (!e.isDead && Math.hypot(e.x - target.x, e.y - target.y) <= r) {
+          if (e.isDead) continue;
+          const dx = e.x - target.x;
+          const dy = e.y - target.y;
+          if (dx * dx + dy * dy <= r2) {
             e.applyPoison?.(5, 'shark_torpedo');
             e.applySlow?.(2.5);
             game.damageEnemy(e, dmg, 16, target.x, target.y, 'shark_torpedo', 'toxic');
@@ -313,10 +352,14 @@ function tickSynergyPulses(game, dt) {
     if (timers.dragon >= 3.0) {
       timers.dragon = 0;
       const r = 190 * (p.rangeMultiplier || 1);
+      const r2 = r * r;
       game.particles.createShockwave(p.x, p.y, r, '#ff9e00');
       const dmg = Math.round((48 + (p.level || 1) * 8) * (p.damageMultiplier || 1));
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= r) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy <= r2) {
           e.applyBurn?.(16, 3.0, 'dragon_breath');
           game.damageEnemy(e, dmg, 15, p.x, p.y, 'dragon_breath', 'fire');
         }
@@ -332,10 +375,14 @@ function tickSynergyPulses(game, dt) {
       p.shield = Math.min((p.maxShield || 0) + 25, (p.shield || 0) + 15);
       p.maxShield = Math.max(p.maxShield || 0, p.shield);
       const r = 210 * (p.rangeMultiplier || 1);
+      const r2 = r * r;
       game.particles.createShockwave(p.x, p.y, r, '#ffd166');
       const dmg = Math.round((52 + (p.level || 1) * 9) * (p.damageMultiplier || 1));
       for (const e of game.enemies) {
-        if (!e.isDead && Math.hypot(e.x - p.x, e.y - p.y) <= r) {
+        if (e.isDead) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        if (dx * dx + dy * dy <= r2) {
           e.applyMark?.(4.5, 0.25);
           game.damageEnemy(e, dmg, 18, p.x, p.y, 'power_sword', 'shock');
         }

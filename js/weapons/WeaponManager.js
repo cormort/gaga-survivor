@@ -336,8 +336,12 @@ export class WeaponManager {
         * (p.blessingDamageRisk || 1)
         * (syn?.synDmgTakenMul || 1)
         * (p._altarDmgTakenMul || 1);
-    } else if (syn?.synDmgTakenMul || p._altarDmgTakenMul) {
-      p.damageTakenMul = p.damageTakenMul * (syn?.synDmgTakenMul || 1) * (p._altarDmgTakenMul || 1);
+    } else {
+      if (p._rawDamageTaken === undefined) p._rawDamageTaken = p.damageTakenMul;
+      p.damageTakenMul = p._rawDamageTaken
+        * (p.blessingDamageRisk || 1)
+        * (syn?.synDmgTakenMul || 1)
+        * (p._altarDmgTakenMul || 1);
     }
 
     // 角色特質的常駐加成 (例如兔兔「跑得越快打越痛」)
@@ -992,8 +996,10 @@ export class WeaponManager {
       for (const e of enemies) {
         const d = Math.hypot(e.x - targetX, e.y - targetY);
         if (d <= r + 40) {
-          e.takeDamage(Math.round(damage * stats.splashDamageMul), stats.knockback || 18, targetX, targetY, def.element || 'fire');
+          const hitElem = def.element || 'fire';
+          e.takeDamage(Math.round(damage * stats.splashDamageMul), stats.knockback || 18, targetX, targetY, hitElem);
           e.applySlow(stats.slowDur || 3.0);
+          this.game?.triggerElementReaction?.(e, hitElem, e.lastDamageTaken || damage, def.id);
         }
       }
     }
@@ -1089,10 +1095,12 @@ export class WeaponManager {
         const d = Math.hypot(enemy.x - pt.x, enemy.y - pt.y);
         if (d <= R + enemy.radius) {
           if (!anchor) anchor = enemy;
-          enemy.takeDamage(dmg, 2, pt.x, pt.y, def.element || 'shock');
+          const hitElem = def.element || 'shock';
+          enemy.takeDamage(dmg, 2, pt.x, pt.y, hitElem);
           this.recordDamage(def.id, dmg);
           if (stats.stunDur) enemy.applyStun(stats.stunDur);
           if (particleSystem) particleSystem.createDamageText(enemy.x, enemy.y, dmg, true);
+          this.game?.triggerElementReaction?.(enemy, hitElem, enemy.lastDamageTaken || dmg, def.id);
         }
       }
       // 宙斯型態：連鎖電弧（從落點上的敵人起跳）
@@ -1125,8 +1133,10 @@ export class WeaponManager {
         const cx = a.x + vx * t;
         const cy = a.y + vy * t;
         if (Math.hypot(e.x - cx, e.y - cy) <= w + e.radius) {
-          e.takeDamage(linkDmg, 0.5, cx, cy, def.element || 'shock');
+          const hitElem = def.element || 'shock';
+          e.takeDamage(linkDmg, 0.5, cx, cy, hitElem);
           this.recordDamage(def.id, linkDmg);
+          this.game?.triggerElementReaction?.(e, hitElem, e.lastDamageTaken || linkDmg, def.id);
         }
       }
     };
@@ -1215,12 +1225,14 @@ export class WeaponManager {
         if (perp > width / 2 + enemy.radius) continue;
 
         hit.add(enemy);
-        enemy.takeDamage(dmg, 3, this.player.x, this.player.y, def.element || 'shock');
+        const hitElem = def.element || 'shock';
+        enemy.takeDamage(dmg, 3, this.player.x, this.player.y, hitElem);
         this.recordDamage(def.id, dmg);
         if (def.burnOnHit || stats.burnOnHit) {
           enemy.applyBurn(def.burnOnHit || stats.burnOnHit, 2.5, def.id);
         }
         if (particleSystem) particleSystem.createDamageText(enemy.x, enemy.y, dmg, true);
+        this.game?.triggerElementReaction?.(enemy, hitElem, enemy.lastDamageTaken || dmg, def.id);
       }
 
       // 視覺光束：不帶傷害，只負責畫出這條射線並淡出
@@ -1316,11 +1328,13 @@ export class WeaponManager {
       // 赫爾型態：已被減速／冰凍／眩暈的目標吃碎冰加成（判定在本次減速之前）
       const brittle = enemy.slowTimer > 0 || enemy.freezeTimer > 0 || enemy.stunTimer > 0;
       const hit = stats.shatterMul && brittle ? Math.round(dmg * stats.shatterMul) : dmg;
-      enemy.takeDamage(hit, stats.knockback || 1, px, py, def.element || 'frost');
+      const hitElem = def.element || 'frost';
+      enemy.takeDamage(hit, stats.knockback || 1, px, py, hitElem);
       this.recordDamage(def.id, hit);
       enemy.applySlow(def.slowDur || 2);
       if (freezeDur) enemy.applyFreeze(freezeDur);
       if (particleSystem) particleSystem.createDamageText(enemy.x, enemy.y, hit, def.isEvo);
+      this.game?.triggerElementReaction?.(enemy, hitElem, enemy.lastDamageTaken || hit, def.id);
     }
   }
 
@@ -1391,7 +1405,8 @@ export class WeaponManager {
     for (const enemy of enemies) {
       const dist = Math.hypot(enemy.x - rocketProj.x, enemy.y - rocketProj.y);
       if (dist <= rocketProj.explosionRadius + enemy.radius) {
-        enemy.takeDamage(rocketProj.damage, 5, rocketProj.x, rocketProj.y, rocketProj.element || 'toxic');
+        const hitElem = rocketProj.element || 'toxic';
+        enemy.takeDamage(rocketProj.damage, 5, rocketProj.x, rocketProj.y, hitElem);
         this.recordDamage(rocketProj.weaponId, rocketProj.damage);
         // 毒氣彈：爆炸範圍內全員中毒 (火箭的蓄能效果走爆炸，不走直接命中)
         if (rocketProj.charge === 'poison') {
@@ -1400,6 +1415,7 @@ export class WeaponManager {
         if (particleSystem) {
           particleSystem.createDamageText(enemy.x, enemy.y, rocketProj.damage, true);
         }
+        this.game?.triggerElementReaction?.(enemy, hitElem, enemy.lastDamageTaken || rocketProj.damage, rocketProj.weaponId);
       }
     }
 
@@ -1445,23 +1461,32 @@ export class WeaponManager {
   // 只拉到鋸環外緣（不會把怪直接塞進玩家身上），Boss 不受影響。
   applyGravity(dt, enemies) {
     this._gravity = null;
-    for (const [id, item] of this.weapons) {
+    for (const [id] of this.weapons) {
       const def = WEAPONS[id];
       if (!def || !def.pullSpeed) continue;
-      const saws = this.projectiles.filter((p) => p.weaponId === id && !p.isDead);
-      if (saws.length === 0) continue;
-      const ring = saws[0].orbitRadius;
+      let ring = -1;
+      for (const p of this.projectiles) {
+        if (p.weaponId === id && !p.isDead) {
+          ring = p.orbitRadius;
+          break;
+        }
+      }
+      if (ring < 0) continue;
       const reach = ring + def.pullRadius * this.player.rangeMultiplier;
+      const reach2 = reach * reach;
       const px = this.player.x;
       const py = this.player.y;
+      const maxPull = def.pullSpeed * dt;
       for (const e of enemies) {
         if (e.isDead || e.isBoss) continue;
         const dx = px - e.x;
         const dy = py - e.y;
-        const d = Math.hypot(dx, dy);
+        const d2 = dx * dx + dy * dy;
+        if (d2 > reach2) continue;
         const stop = ring + e.radius * 0.5;
-        if (d <= stop || d > reach) continue;
-        const step = Math.min(d - stop, def.pullSpeed * dt);
+        if (d2 <= stop * stop) continue;
+        const d = Math.sqrt(d2);
+        const step = Math.min(d - stop, maxPull);
         e.x += (dx / d) * step;
         e.y += (dy / d) * step;
       }
@@ -1496,18 +1521,30 @@ export class WeaponManager {
     if (rule === 'random') return this.getRandomEnemy(enemies);
     const p = this.player;
     const R = (def.range || 600) * 1.1 * (p.rangeMultiplier || 1);
-    const inRange = [];
-    for (const e of enemies) if (!e.isDead && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= R * R) inRange.push(e);
+    const R2 = R * R;
+    const inRange = this._inRangeBuf || (this._inRangeBuf = []);
+    inRange.length = 0;
+    for (const e of enemies) {
+      if (e.isDead) continue;
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      if (dx * dx + dy * dy <= R2) inRange.push(e);
+    }
     if (!inRange.length) return this.getClosestEnemy(enemies);
     let best = null, bestScore = -Infinity;
     if (rule === 'strongest') {
       for (const e of inRange) { const sc = e.hp * (e.isBoss ? 3 : e.isElite ? 2 : 1); if (sc > bestScore) { bestScore = sc; best = e; } }
     } else if (rule === 'densest') {
       // ponytail: O(n²)，候選只取 60 隻；怪海時夠準，要更準再改用 main.js 的空間格
-      const cand = inRange.length > 60 ? inRange.slice(0, 60) : inRange;
-      for (const e of cand) {
+      const limit = Math.min(inRange.length, 60);
+      for (let i = 0; i < limit; i++) {
+        const e = inRange[i];
         let n = 0;
-        for (const o of inRange) if ((o.x - e.x) ** 2 + (o.y - e.y) ** 2 < 100 * 100) n++;
+        for (const o of inRange) {
+          const dx = o.x - e.x;
+          const dy = o.y - e.y;
+          if (dx * dx + dy * dy < 10000) n++;
+        }
         if (n > bestScore) { bestScore = n; best = e; }
       }
     } else if (rule === 'heading') {
@@ -1526,12 +1563,14 @@ export class WeaponManager {
 
   getClosestEnemy(enemies, fromX = this.player.x, fromY = this.player.y, maxDist = Infinity) {
     let closest = null;
-    let minDist = maxDist;
+    let minDist2 = maxDist === Infinity ? Infinity : maxDist * maxDist;
     for (const e of enemies) {
       if (e.isDead) continue; // 本幀剛死、還沒被清除的屍體不鎖定
-      const d = Math.hypot(e.x - fromX, e.y - fromY);
-      if (d < minDist) {
-        minDist = d;
+      const dx = e.x - fromX;
+      const dy = e.y - fromY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < minDist2) {
+        minDist2 = d2;
         closest = e;
       }
     }
@@ -1765,11 +1804,13 @@ export class WeaponManager {
 
           // 鏈鋸劍只給一點擊退：原本 10 會把怪推出自己 75~120 的攻擊半徑，後面幾段鋸齒全部落空
           // （tools/weapon-dps.mjs 量到 Lv5 貼身只有 167）；動力神劍有衝擊波補射程，維持 16
-          const died = e.takeDamage(hitDmg, isPower ? 16 : 2, px, py, def.element || 'physical');
+          const hitElem = def.element || 'physical';
+          const died = e.takeDamage(hitDmg, isPower ? 16 : 2, px, py, hitElem);
           this.recordDamage(def.id, hitDmg);
           if (particleSystem) {
             particleSystem.createDamageText(e.x, e.y, hitDmg, crit || isPower, crit);
           }
+          this.game?.triggerElementReaction?.(e, hitElem, e.lastDamageTaken || hitDmg, def.id);
 
           // 鏈鋸劍流血效果
           if (def.bleedDps && !died) {

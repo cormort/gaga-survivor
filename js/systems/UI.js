@@ -1148,7 +1148,13 @@ export class UIManager {
   // 砲塔升級互動按鈕
   showTurretUpgrade(show, onUpgrade = null) {
     if (!this.turretUpBtn) return;
-    if (show) {
+    const next = !!show;
+    if (this._turretUpShown === next) {
+      if (next) this._turretUpCb = onUpgrade;
+      return;
+    }
+    this._turretUpShown = next;
+    if (next) {
       this.turretUpBtn.classList.remove('hidden');
       this._turretUpCb = onUpgrade;
     } else {
