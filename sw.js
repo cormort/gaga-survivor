@@ -510,7 +510,8 @@ self.addEventListener('activate', (event) => {
     const { version, shell, runtime } = await currentCaches();
     const keys = await caches.keys();
     await Promise.all(keys
-      .filter((key) => ![shell, runtime].includes(key))
+      // 只刪自己的舊版：cormort.github.io 上的其他專案共用同一網域的快取空間
+      .filter((key) => key.startsWith('gaga-v') && ![shell, runtime].includes(key))
       .map((key) => caches.delete(key)));
     await self.clients.claim();
 
